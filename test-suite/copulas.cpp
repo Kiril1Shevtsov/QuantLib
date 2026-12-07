@@ -25,8 +25,11 @@
 #include <ql/math/copulas/claytoncopula.hpp>
 #include <ql/math/copulas/farliegumbelmorgensterncopula.hpp>
 #include <ql/math/copulas/frankcopula.hpp>
+#include <ql/math/copulas/plackettcopula.hpp>
 #include <ql/math/randomnumbers/mt19937uniformrng.hpp>
 #include <cmath>
+#include <iterator>
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -107,6 +110,54 @@ namespace {
         }
     }
 
+}
+
+BOOST_AUTO_TEST_CASE(testPlackettCopulaFinitePrecision) {
+    BOOST_TEST_MESSAGE("Testing Plackett copula in the tails and near independence...");
+
+    const Real data[][4] = {
+        // The immediate binary64 neighbours on both sides of independence.
+        {std::nextafter(1.0, 0.0), 0.2, 0.7, 0.14},
+        {std::nextafter(1.0, 2.0), 0.2, 0.7, 0.14},
+        {2.0, 1.0e-20, 0.25, 4.0e-21},
+        // Large-precision solutions of c(1-u-v+c) = theta(u-c)(v-c).
+        {1.0e-12, 0.2, 0.3, 1.199999999998512e-13},
+        {1.0e-40, std::nextafter(0.5, 0.0), std::nextafter(0.5, 0.0), 2.251799809118055e-25},
+        {1.0e-300, 0.5, 0.5, 5.0e-151},
+        {std::numeric_limits<double>::denorm_min(), 0.25, 0.75, 9.624827717691041e-163},
+        {1.0e280, 0.3, 0.6, 0.3},
+        {1.0e300, 1.0e-300, 1.0e-300, 3.819660112501052e-301},
+    };
+    for (const auto& row : data) {
+        const PlackettCopula copula(row[0]);
+        BOOST_TEST_CONTEXT("theta = " << row[0] << ", u = " << row[1] << ", v = " << row[2]) {
+            QL_CHECK_CLOSE_FRACTION(copula(row[1], row[2]), row[3], 2.0e-14);
+            BOOST_CHECK_EQUAL(copula(row[1], row[2]), copula(row[2], row[1]));
+        }
+    }
+}
+
+BOOST_AUTO_TEST_CASE(testPlackettCopulaMarginsAndRectangles) {
+    BOOST_TEST_MESSAGE("Testing Plackett copula margins and rectangle probabilities...");
+
+    const Real grid[] = {0.0, 0.2, 0.5, 0.8, 1.0};
+    for (Real theta : {0.0, 1.0e-250, 0.4, 2.5, 1.0e250}) {
+        const PlackettCopula copula(theta);
+        for (Real u : grid) {
+            BOOST_CHECK_EQUAL(copula(0.0, u), 0.0);
+            BOOST_CHECK_EQUAL(copula(u, 0.0), 0.0);
+            BOOST_CHECK_EQUAL(copula(1.0, u), u);
+            BOOST_CHECK_EQUAL(copula(u, 1.0), u);
+        }
+
+        for (Size i = 1; i < std::size(grid); ++i) {
+            for (Size j = 1; j < std::size(grid); ++j) {
+                const Real mass = copula(grid[i], grid[j]) - copula(grid[i-1], grid[j])
+                                - copula(grid[i], grid[j-1]) + copula(grid[i-1], grid[j-1]);
+                BOOST_CHECK_GE(mass, -2.0e-15);
+            }
+        }
+    }
 }
 
 BOOST_AUTO_TEST_CASE(testFarlieGumbelMorgensternCopulaRng) {
