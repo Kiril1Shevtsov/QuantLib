@@ -470,59 +470,67 @@ BOOST_AUTO_TEST_CASE(testBackwardFlatInterpolationSpreadedForwardRate) {
 }
 
 
-BOOST_AUTO_TEST_CASE(testBackwardFlatInterpolationZeroRate) {
+BOOST_AUTO_TEST_CASE(testPiecewiseForwardSpreadDiscountFactors) {
 
-    BOOST_TEST_MESSAGE("Testing backward flat interpolation of zero rates between two dates...");
+    BOOST_TEST_MESSAGE("Testing discount factors implied by piecewise forward spreads...");
 
-    CommonVars vars;
-    auto dc = vars.termStructure->dayCounter();
-    Date today = Settings::instance().evaluationDate();
-    Date referenceDate = vars.termStructure->referenceDate();
+    const Date reference(1, January, 2024);
+    const Actual360 dc;
+    const Handle<YieldTermStructure> base(
+        ext::make_shared<FlatForward>(reference, 0.02, dc));
+    // Pillars one, two and three years from the reference date on this clock.
+    const std::vector<Date> dates = {reference + 360, reference + 720, reference + 1080};
+    const std::vector<Handle<Quote>> spreads = {
+        Handle<Quote>(ext::make_shared<SimpleQuote>(0.01)),
+        Handle<Quote>(ext::make_shared<SimpleQuote>(0.03)),
+        Handle<Quote>(ext::make_shared<SimpleQuote>(-0.01))};
 
-    // Define the zero rate spreads
-    auto spread1 = ext::make_shared<SimpleQuote>(0.02);
-    auto spread2 = ext::make_shared<SimpleQuote>(0.03);
-    auto spread3 = ext::make_shared<SimpleQuote>(0.04);
-    std::vector<Handle<Quote>> spreads = {
-        Handle<Quote>(spread1), Handle<Quote>(spread2), Handle<Quote>(spread3)
+    const InterpolatedPiecewiseForwardSpreadedTermStructure<Linear> linear(base, spreads, dates);
+    const InterpolatedPiecewiseForwardSpreadedTermStructure<ForwardFlat> forward(base, spreads, dates);
+    const InterpolatedPiecewiseForwardSpreadedTermStructure<BackwardFlat> backward(base, spreads, dates);
+
+    // D_spread(t) / D_base(t) = exp(-area from 0 to t under the forward spread).
+    // Rectangles and trapezoids, including the flat tails on both sides.
+    const std::vector<Time> times = {0.0, 1.0e-6, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 4.0};
+    auto check = [&](const YieldTermStructure& curve, const std::vector<Real>& areas) {
+        for (Size i = 0; i < times.size(); ++i) {
+            BOOST_TEST_CONTEXT("time = " << times[i]) {
+                const auto ratio = curve.discount(times[i], true) / base->discount(times[i]);
+                BOOST_CHECK_SMALL(ratio - std::exp(-areas[i]), 1.0e-12);
+            }
+        }
     };
+    check(linear,   {0.0, 1.0e-8, 0.005, 0.01, 0.0175, 0.03, 0.04,  0.04, 0.03});
+    check(forward,  {0.0, 1.0e-8, 0.005, 0.01, 0.015,  0.02, 0.035, 0.05, 0.04});
+    check(backward, {0.0, 1.0e-8, 0.005, 0.01, 0.025,  0.04, 0.035, 0.03, 0.02});
+}
 
-    // Define the spread dates
-    std::vector<Date> spreadDates = { vars.calendar.advance(today, 100, Days),
-                                      vars.calendar.advance(today, 200, Days),
-                                      vars.calendar.advance(today, 300, Days) };
-    std::vector<Time> times(spreadDates.size());
-    std::vector<Real> spreadValues(spreadDates.size());
-    for (Size i = 0; i < spreadDates.size(); i++) {
-            times[i] = dc.yearFraction(referenceDate, spreadDates[i]);
-            spreadValues[i] = spreads[i]->value();
-    }
+BOOST_AUTO_TEST_CASE(testPiecewiseForwardSpreadReferenceDateChange) {
 
-    Date interpolationDate = vars.calendar.advance(today, 110, Days);
+    BOOST_TEST_MESSAGE("Testing forward spreads when the curve reference date crosses the pillars...");
 
-    ext::shared_ptr<YieldTermStructure> spreadedTermStructure =
-        ext::make_shared<InterpolatedPiecewiseForwardSpreadedTermStructure<BackwardFlat>>(
-                        Handle<YieldTermStructure>(vars.termStructure),
-                        spreads, spreadDates);
+    const Date start(1, January, 2024);
+    const Actual360 dc;
+    const auto first = ext::make_shared<SimpleQuote>(0.01);
+    const auto last = ext::make_shared<SimpleQuote>(0.03);
+    const std::vector<Handle<Quote>> spreads = {Handle<Quote>(first), Handle<Quote>(last)};
+    const std::vector<Date> dates = {start, start + 720};
+    RelinkableHandle<YieldTermStructure> base;
+    InterpolatedPiecewiseForwardSpreadedTermStructure<Linear> curve(base, spreads, dates);
 
-    BackwardFlatInterpolation bckFlatInterpolation(times.begin(), times.end(), 
-                                                  spreadValues.begin()); 
-
-    Time t = dc.yearFraction(today, interpolationDate);
-    Rate nonSpreadedRate = vars.termStructure->zeroRate(t, Continuous, NoFrequency, true);
-    Rate spreadPrimitive = bckFlatInterpolation.primitive(t, true) / t;
-    Rate expectedZeroRate = nonSpreadedRate + spreadPrimitive;
-
-    Rate interpolatedZeroRate = spreadedTermStructure->zeroRate(t, Continuous, NoFrequency, true);
-
-    Real tolerance = 1e-9;
-
-    if (std::fabs(interpolatedZeroRate - expectedZeroRate) > tolerance)
-        BOOST_ERROR(
-            "unable to reproduce interpolated zero rate\n"
-            << std::setprecision(10)
-            << "    calculated: " << io::rate(interpolatedZeroRate) << "\n"
-            << "    expected: "   << io::rate(expectedZeroRate));
+    auto check = [&](Time t, Real area) {
+        BOOST_CHECK_SMALL(curve.discount(t, true) / base->discount(t) - std::exp(-area), 1.0e-12);
+    };
+    base.linkTo(ext::make_shared<FlatForward>(start + 360, 0.02, dc));
+    // At the new origin the spread is 2%; six months later it is 2.5%.
+    check(0.5, 0.01125);
+    check(2.0, 0.055);
+    first->setValue(0.03);
+    check(2.0, 0.06);
+    first->setValue(0.01);
+    // All pillars precede the origin: the last spread applies throughout.
+    base.linkTo(ext::make_shared<FlatForward>(start + 1080, 0.02, dc));
+    check(0.5, 0.015);
 }
 
 

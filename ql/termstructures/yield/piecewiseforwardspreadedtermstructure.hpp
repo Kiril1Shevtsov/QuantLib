@@ -30,6 +30,7 @@
 #include <ql/quote.hpp>
 #include <ql/termstructures/yield/derivedtermstructure.hpp>
 #include <ql/termstructures/yield/zeroyieldstructure.hpp>
+#include <algorithm>
 #include <utility>
 #include <vector>
 
@@ -37,7 +38,7 @@ namespace QuantLib {
 
   //! Term structure with an added vector of spreads on the instantaneous forward rate
   /*! The forward rate spread at any given date is interpolated
-      between the input data.
+      between the input data and held flat beyond the first and last spread dates.
 
       \note This term structure will remain linked to the original
             structure, i.e., any changes in the latter will be
@@ -155,14 +156,19 @@ namespace QuantLib {
         if (t == 0.0)
             return calcSpread(0.0);
 
-        Real integral;
-        if (t <= times_.back()) {
-            integral = interpolator_.primitive(t, true);
-        } else {
-            integral = interpolator_.primitive(times_.back(), true)
-                     + spreadValues_.back() * (t - times_.back());
-        }
-        return integral/t;
+        const Time first = times_.front(), last = times_.back();
+        if (t <= first)
+            return spreadValues_.front();
+        if (last <= 0.0)
+            return spreadValues_.back();
+
+        // Integrate from the curve reference date (time zero), which need
+        // not coincide with the first pillar. Use flat spreads in the tails.
+        const Time from = std::max(0.0, first), to = std::min(t, last);
+        Real integral = from * spreadValues_.front()
+                      + interpolator_.primitive(to, true) - interpolator_.primitive(from, true)
+                      + (t - to) * spreadValues_.back();
+        return integral / t;
     }
 
     template <class T>
