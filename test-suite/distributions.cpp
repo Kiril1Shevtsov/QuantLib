@@ -1021,6 +1021,40 @@ BOOST_AUTO_TEST_CASE(testStudentDistribution) {
                           ExpectedErrorMessage("invalid parameter for t-distribution"));
 }
 
+BOOST_AUTO_TEST_CASE(testCumulativeStudentExtremeTails) {
+    BOOST_TEST_MESSAGE("Testing cumulative Student t distribution in the tails...");
+    const CumulativeStudentDistribution cauchy(1), two(2), five(5);
+    // The Cauchy tail is atan(1/|x|)/pi. At these inputs the next term of
+    // the atan series is below the precision of the expected tail.
+    QL_CHECK_CLOSE_FRACTION(cauchy(-1.0e100), 1.0e-100 / M_PI, 2.0e-14);
+    QL_CHECK_CLOSE_FRACTION(cauchy(-1.0e200), 1.0e-200 / M_PI, 2.0e-14);
+    // The two-degree tail is asymptotic to 1/(2*x^2), with relative error
+    // of order x^-2. The second case also exceeds the squaring threshold.
+    QL_CHECK_CLOSE_FRACTION(two(-1.0e10), 5.0e-21, 2.0e-14);
+    QL_CHECK_CLOSE_FRACTION(two(-1.0e155), 5.0e-311, 2.0e-12);
+    // 80-digit quadrature of the density, independent of the beta formula.
+    QL_CHECK_CLOSE_FRACTION(five(-1.0e5), 9.4901672353943245e-25, 2.0e-13);
+
+    const Real infinity = std::numeric_limits<Real>::infinity();
+    for (const auto& cdf : {cauchy, two, five}) {
+        BOOST_CHECK_EQUAL(cdf(-infinity), 0.0);
+        BOOST_CHECK_EQUAL(cdf(infinity), 1.0);
+        BOOST_CHECK_THROW(cdf(std::numeric_limits<Real>::quiet_NaN()), Error);
+        QL_CHECK_SMALL(cdf(-2.0) + cdf(2.0) - 1.0, 4.0 * QL_EPSILON);
+    }
+}
+
+BOOST_AUTO_TEST_CASE(testCumulativeStudentNearMedian) {
+    BOOST_TEST_MESSAGE("Testing cumulative Student t distribution near its median...");
+    constexpr Real x = 1.0e-9;
+    const CumulativeStudentDistribution cauchy(1), five(5);
+    // Here the cubic remainder is below double precision. The derivative
+    // at zero is 1/pi for Cauchy and 8/(3*pi*sqrt(5)) for t_5.
+    QL_CHECK_SMALL(cauchy(x) - (0.5 + x / M_PI), 3.0 * QL_EPSILON);
+    QL_CHECK_SMALL(five(-x) - (0.5 - 8.0 * x / (3.0 * M_PI * std::sqrt(5.0))),
+                   3.0 * QL_EPSILON);
+}
+
 BOOST_AUTO_TEST_CASE(testStudentDistributionLargeDegreesOfFreedom) {
     BOOST_TEST_MESSAGE("Testing Student distribution for large degrees of freedom...");
 

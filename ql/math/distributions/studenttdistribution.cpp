@@ -20,9 +20,10 @@
 #include <ql/math/distributions/studenttdistribution.hpp>
 #include <ql/math/distributions/gammadistribution.hpp>
 #include <ql/math/comparison.hpp>
-#include <ql/math/beta.hpp>
 
 #include <boost/math/distributions/students_t.hpp>
+#include <boost/math/special_functions/beta.hpp>
+#include <cmath>
 
 namespace QuantLib {
 
@@ -36,11 +37,36 @@ namespace QuantLib {
     }
 
     Real CumulativeStudentDistribution::operator()(Real x) const {
-        Real xx = 1.0 * n_ / (x*x + n_);
-        Real sig = (x > 0 ? 1.0 : - 1.0);
+        QL_REQUIRE(!std::isnan(x), "invalid argument for t-distribution");
+        if (std::isinf(x))
+            return x < 0.0 ? 0.0 : 1.0;
 
-        return 0.5 + 0.5 * sig * ( incompleteBetaFunction (0.5 * n_, 0.5, 1.0)
-                                   -incompleteBetaFunction (0.5 * n_, 0.5, xx));
+        const Real absX = std::fabs(x);
+        if (n_ <= 2 && absX > 1.0) {
+            // The one- and two-degree tails can remain representable even
+            // when squaring x overflows inside the general beta formula.
+            Real tail;
+            if (n_ == 1) {
+                tail = std::atan2(Real(1.0), absX) / boost::math::constants::pi<Real>();
+            } else {
+                // (1 - |x|/sqrt(x^2+2))/2, rationalized and scaled.
+                const Real h = std::hypot(absX, std::sqrt(Real(2.0)));
+                tail = (1.0 / (1.0 + absX / h)) / h / h;
+            }
+            return x < 0.0 ? tail : 1.0 - tail;
+        }
+
+        if (absX <= 1.0) {
+            // Compute the increment from one half directly, without
+            // rounding n/(n+x*x) to one or evaluating its complement.
+            const Real x2 = x * x;
+            const Real increment = 0.5 * boost::math::ibeta(
+                Real(0.5), 0.5 * n_, x2 / (n_ + x2));
+            return x < 0.0 ? 0.5 - increment : 0.5 + increment;
+        }
+
+        return boost::math::cdf(boost::math::students_t_distribution<Real>(
+            static_cast<Real>(n_)), x);
     }
 
     Real InverseCumulativeStudent::operator()(Real y) const {

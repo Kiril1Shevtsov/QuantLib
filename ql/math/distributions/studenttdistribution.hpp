@@ -56,9 +56,11 @@ namespace QuantLib {
         = \frac{1}{2}\,
         +\,\frac{1}{2}\,sgn(x)\,
         \left[ I\left(1,\frac{n}{2},\frac{1}{2}\right)
-        - I\left(\frac{n}{n+y^2}, \frac{n}{2},\frac{1}{2}\right)\right]
+        - I\left(\frac{n}{n+x^2}, \frac{n}{2},\frac{1}{2}\right)\right]
         \f]
         where \f$ I(z; a, b) \f$ is the regularized incomplete beta function.
+        The evaluation uses Boost.Math, except for the closed-form tails
+        with one or two degrees of freedom.
     */
     class CumulativeStudentDistribution {
       public:
