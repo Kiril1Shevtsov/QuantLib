@@ -743,6 +743,42 @@ BOOST_AUTO_TEST_CASE(testCumulativePoisson) {
     }
 }
 
+BOOST_AUTO_TEST_CASE(testCumulativePoissonLowerTailAndLargeMean) {
+    BOOST_TEST_MESSAGE("Testing the lower Poisson tail and large means...");
+
+    const struct {
+        Real mean;
+        BigNatural k;
+        Real expected;
+    } cases[] = {
+        // 80-digit finite sum exp(-mean) * sum(mean^j / j!, j=0..k).
+        {40.0, 0, 4.248354255291588995e-18},
+        {100.0, 8, 1.001941839974028079e-32},
+        {750.0, 10, 2.990954511960225689e-304},
+        {1000.0, 200, 8.042743079250758500e-210},
+        {1000.0, 806, 1.235815970662416276e-10},
+        {10000.0, 10000, 0.5026595812190076253},
+        {100000.0, 99999, 0.4995794778896348233},
+        {100000.0, 100000, 0.5008410430993401239},
+    };
+
+    for (const auto& data : cases) {
+        BOOST_TEST_CONTEXT("mean=" << data.mean << ", k=" << data.k) {
+            const CumulativePoissonDistribution cdf(data.mean);
+            BOOST_CHECK_SMALL(cdf(data.k) / data.expected - 1.0, 5.0e-12);
+        }
+    }
+
+    const auto maxCount = (std::numeric_limits<BigNatural>::max)();
+    BOOST_CHECK_EQUAL(CumulativePoissonDistribution(0.0)(0), 1.0);
+    BOOST_CHECK_EQUAL(CumulativePoissonDistribution(42.0)(maxCount), 1.0);
+    BOOST_CHECK_THROW(CumulativePoissonDistribution(-1.0)(0), Error);
+    BOOST_CHECK_THROW(
+        CumulativePoissonDistribution(std::numeric_limits<Real>::quiet_NaN())(0), Error);
+    BOOST_CHECK_THROW(
+        CumulativePoissonDistribution(std::numeric_limits<Real>::infinity())(0), Error);
+}
+
 BOOST_AUTO_TEST_CASE(testInverseCumulativePoisson) {
 
     BOOST_TEST_MESSAGE("Testing inverse cumulative Poisson distribution...");
